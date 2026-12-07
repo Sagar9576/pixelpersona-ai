@@ -3,6 +3,7 @@
 from pixelpersona.inference.engine import FaceSynthesizer, SynthesisResult, discover_checkpoints
 from pixelpersona.inference.face_mixer import (
     FaceMixResult,
+    align_face_canonical,
     create_ai_hybrid_persona,
     detect_face_landmarks,
     geometric_morph_sequence,

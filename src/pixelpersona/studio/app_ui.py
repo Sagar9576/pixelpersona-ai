@@ -1,4 +1,4 @@
-"""PixelPersona AI Studio — Automatic AI Hybrid Face Mixer & Photorealistic Face Studio."""
+"""PixelPersona AI Studio — Canonical 478-Point AI Hybrid Face Mixer & Studio."""
 
 from __future__ import annotations
 
@@ -23,26 +23,28 @@ from pixelpersona.inference.engine import (
     images_to_zip_bytes,
 )
 from pixelpersona.inference.face_mixer import (
+    align_face_canonical,
     create_ai_hybrid_persona,
     geometric_morph_sequence,
     mix_two_faces,
 )
-from pixelpersona.inference.persona_studio import (
-    generate_auto_personas,
-)
+from pixelpersona.inference.persona_studio import generate_auto_personas
 from pixelpersona.studio.styles import STUDIO_CSS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 STUDIO_HD_ID = "__studio_hd_256__"
 
-# Visually curated CelebA-HQ 256x256 seeds verified for crisp symmetry and zero artifacts
-CURATED_HD_SEEDS: list[int] = [132, 23, 173, 19, 309, 211, 77, 58, 333, 104]
+# Visually curated CelebA-HQ 256x256 seeds verified for crisp symmetry & zero artifacts
+MASCULINE_SEEDS: list[int] = [169, 84, 309, 156, 132]
+FEMININE_SEEDS: list[int] = [23, 125, 173, 62, 141, 19]
+BALANCED_SEEDS: list[int] = [169, 125, 309, 23, 84, 173, 156, 62]
+CURATED_HD_SEEDS: list[int] = [132, 23, 169, 125, 173, 84, 19, 309, 62, 156]
 
-HYBRID_PARTNER_PRESETS: list[tuple[str, str, int]] = [
-    ("AI Hybrid · Golden Editorial", "Warm sunlit features · natural blend", 23),
-    ("AI Hybrid · Studio Classic", "Clean symmetrical studio look", 173),
-    ("AI Hybrid · Radiant Smile", "Expressive smile & bright eyes", 19),
-    ("AI Hybrid · Dramatic Portrait", "Sculpted studio lighting fusion", 309),
+HYBRID_LABELS: list[tuple[str, str]] = [
+    ("AI Hybrid · Studio Smile", "Poisson-blended natural portrait"),
+    ("AI Hybrid · Editorial Look", "Seamless lighting & jawline warp"),
+    ("AI Hybrid · Dramatic Light", "Studio contour & skin match"),
+    ("AI Hybrid · Classic Portrait", "478-landmark aligned hybrid"),
 ]
 
 STYLE_SUBTITLES: dict[str, str] = {
@@ -66,7 +68,7 @@ def _load_checkpoint_engine(checkpoint_path: str) -> FaceSynthesizer:
 
 
 @st.cache_data(show_spinner=False)
-def _cached_curated_face_bytes(seed: int, truncation: float = 0.70) -> bytes:
+def _cached_curated_face_bytes(seed: int, truncation: float = 0.68) -> bytes:
     engine = _load_studio_hd()
     res = engine.generate_single(seed=seed, truncation=truncation, upscale=2, sharpen=False)
     return images_to_png_bytes(res.images[0])
@@ -79,18 +81,17 @@ def _cached_full_auto_pack(
     engine_arch: str,
     checkpoint_path: str,
 ) -> tuple[bool, bool, Image.Image, dict[str, Image.Image], dict[str, Image.Image], bytes]:
-    """Automatically align uploaded photo, fuse 4 brand-new AI hybrid faces,
+    """Canonically eye-align uploaded photo, fuse 4 Poisson-seamless AI hybrid faces,
     build a true geometric morph GIF, and render 6 crisp 512x512 stylized personas.
     """
     raw = Image.open(io.BytesIO(image_bytes))
-    pack = generate_auto_personas(raw, target_size=512)
-    aligned_user = pack.aligned_original
+    aligned_user, canonical_ok = align_face_canonical(raw, target_size=512)
+    pack = generate_auto_personas(aligned_user, target_size=512)
 
-    # Generate 4 crisp AI partner faces for automatic identity fusion
     partner_images: list[Image.Image] = []
     if engine_arch == "pgan_celebahq_256":
         for s in partner_seeds:
-            p_bytes = _cached_curated_face_bytes(s, 0.70)
+            p_bytes = _cached_curated_face_bytes(s, 0.68)
             partner_images.append(Image.open(io.BytesIO(p_bytes)).convert("RGB"))
     else:
         eng = _load_checkpoint_engine(checkpoint_path)
@@ -102,22 +103,17 @@ def _cached_full_auto_pack(
     hybrids: dict[str, Image.Image] = {}
     any_landmarks = False
     for idx, p_img in enumerate(partner_images):
-        title = (
-            HYBRID_PARTNER_PRESETS[idx][0]
-            if idx < len(HYBRID_PARTNER_PRESETS)
-            else f"AI Hybrid #{idx + 1}"
-        )
+        title = HYBRID_LABELS[idx][0] if idx < len(HYBRID_LABELS) else f"AI Hybrid #{idx + 1}"
         mix_res = create_ai_hybrid_persona(
             aligned_user,
             p_img,
-            mix_strength=0.45,
+            mix_strength=0.44,
             target_size=512,
             user_already_aligned=True,
         )
         hybrids[title] = mix_res.image
         any_landmarks = any_landmarks or mix_res.landmarks_matched
 
-    # True geometric morph GIF smoothly transforming the user's real face into AI Hybrid #1
     first_hybrid = next(iter(hybrids.values()))
     morph_frames, _ = geometric_morph_sequence(
         aligned_user,
@@ -127,7 +123,7 @@ def _cached_full_auto_pack(
         already_aligned=True,
     )
     gif_bytes = images_to_gif_bytes(morph_frames, fps=8, boomerang=True)
-    return pack.face_detected, any_landmarks, aligned_user, hybrids, pack.styles, gif_bytes
+    return canonical_ok or pack.face_detected, any_landmarks, aligned_user, hybrids, pack.styles, gif_bytes
 
 
 @st.cache_data(show_spinner=False)
@@ -135,13 +131,17 @@ def _cached_two_photo_mix(
     bytes_a: bytes,
     bytes_b: bytes,
 ) -> tuple[bool, Image.Image, Image.Image, dict[str, Image.Image], bytes, Image.Image]:
-    """Geometrically align 2 uploaded photos, create 3 mix ratios + true morph GIF."""
+    """Canonically align 2 uploaded photos, create 3 mix ratios + true geometric morph GIF."""
     img_a = Image.open(io.BytesIO(bytes_a))
     img_b = Image.open(io.BytesIO(bytes_b))
 
     res_50 = mix_two_faces(img_a, img_b, alpha=0.50, target_size=512)
-    res_30 = mix_two_faces(res_50.aligned_a, res_50.aligned_b, alpha=0.32, target_size=512, already_aligned=True)
-    res_70 = mix_two_faces(res_50.aligned_a, res_50.aligned_b, alpha=0.68, target_size=512, already_aligned=True)
+    res_30 = mix_two_faces(
+        res_50.aligned_a, res_50.aligned_b, alpha=0.32, target_size=512, already_aligned=True
+    )
+    res_70 = mix_two_faces(
+        res_50.aligned_a, res_50.aligned_b, alpha=0.68, target_size=512, already_aligned=True
+    )
 
     frames, _ = geometric_morph_sequence(
         res_50.aligned_a, res_50.aligned_b, steps=10, size=384, already_aligned=True
@@ -183,7 +183,7 @@ def _load_default_or_selected_engine() -> tuple[FaceSynthesizer | None, float, i
         engine_options.append((label, str(PROJECT_ROOT / rel)))
 
     selected_id = STUDIO_HD_ID
-    truncation = 0.70
+    truncation = 0.68
     upscale = 2
     sharpen = False
 
@@ -209,7 +209,7 @@ def _load_default_or_selected_engine() -> tuple[FaceSynthesizer | None, float, i
             "Realism vs. Diversity (ψ)",
             min_value=0.45,
             max_value=1.05,
-            value=0.70,
+            value=0.68,
             step=0.05,
         )
         upscale_choice = st.select_slider(
@@ -250,7 +250,7 @@ def _load_default_or_selected_engine() -> tuple[FaceSynthesizer | None, float, i
     st.sidebar.markdown(
         f"**Active Engine:** `{arch_friendly}`  \n"
         f"**Native Output:** `{info['image_size']}×{info['image_size']}`  \n"
-        f"**Face Alignment:** `478-Point Landmarks`  \n"
+        f"**Face Fusion:** `Eye-Aligned + Poisson`  \n"
         f"**Compute:** `{info['device'].upper()}`"
     )
     return engine, truncation, upscale, sharpen
@@ -268,13 +268,13 @@ def _render_hero(engine: FaceSynthesizer) -> None:
         <div class="pp-hero">
             <div>
                 <h1 class="pp-hero-title">PixelPersona AI</h1>
-                <p class="pp-hero-sub">Upload 1 photo to automatically fuse your face with AI into 4 brand-new realistic hybrid faces
-                + 6 stylized studio personas, or mix any 2 photos seamlessly with 478-point landmark warping.</p>
+                <p class="pp-hero-sub">Upload 1 photo to automatically fuse your face with AI into 4 seamless realistic hybrid faces
+                + 6 stylized studio personas, or mix any 2 photos with eye-aligned Poisson blending.</p>
             </div>
             <div class="pp-badges">
-                <span class="pp-badge pp-badge-live"><span class="pp-dot"></span> Auto Hybrid Mixer</span>
+                <span class="pp-badge pp-badge-live"><span class="pp-dot"></span> Poisson Seamless Mixer</span>
                 <span class="pp-badge">{engine_tag}</span>
-                <span class="pp-badge">478-Point Alignment</span>
+                <span class="pp-badge">478-Point Eye Align</span>
             </div>
         </div>
         """,
@@ -283,24 +283,63 @@ def _render_hero(engine: FaceSynthesizer) -> None:
 
 
 def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> None:
+    st.session_state.setdefault("tab1_nonce", 0)
+    st.session_state.setdefault("tab1_cleared", False)
     st.session_state.setdefault("demo_idx", 0)
     st.session_state.setdefault("partner_offset", 0)
+    st.session_state.setdefault("partner_vibe", "Balanced")
 
-    up_col, mix_col, zip_col = st.columns([2.2, 1.0, 1.0], gap="medium")
+    up_col, btn_col1, btn_col2 = st.columns([2.1, 1.0, 0.9], gap="medium")
     with up_col:
         uploaded = st.file_uploader(
             "Upload 1 portrait photo (JPG, PNG, WebP) — auto-mixes with AI immediately",
             type=["jpg", "jpeg", "png", "webp"],
+            key=f"tab1_uploader_{st.session_state.tab1_nonce}",
             label_visibility="collapsed",
         )
-    with mix_col:
-        if st.button("🔀 New AI Mix Partners", use_container_width=True):
+    with btn_col1:
+        if st.button("🔀 New AI Mixes", use_container_width=True):
             st.session_state.partner_offset = (st.session_state.partner_offset + 2) % len(
                 CURATED_HD_SEEDS
             )
+            st.session_state.tab1_cleared = False
+            st.rerun()
+    with btn_col2:
+        if st.button("🗑️ Reset / Clear", use_container_width=True, key="btn_reset_tab1"):
+            st.session_state.tab1_nonce += 1
+            st.session_state.tab1_cleared = True
+            st.session_state.pop("custom_sent_bytes", None)
+            st.session_state.pop("custom_sent_label", None)
             st.rerun()
 
-    # Determine source photo: user upload > sent from AI generator > instant live HD demo
+    # If user uploads a fresh photo after clicking Reset, automatically un-clear!
+    if uploaded is not None:
+        st.session_state.tab1_cleared = False
+
+    # Lightweight 1-tap vibe selector (no sliders!)
+    vibe_col, action_col = st.columns([2.1, 1.9], gap="medium")
+    with vibe_col:
+        vibe = st.radio(
+            "AI Mix Partner Style",
+            ["Balanced", "Masculine", "Feminine"],
+            horizontal=True,
+            key="partner_vibe",
+            label_visibility="collapsed",
+        )
+
+    # Empty clean state right after clicking Reset / Clear
+    if st.session_state.tab1_cleared and uploaded is None and "custom_sent_bytes" not in st.session_state:
+        with action_col:
+            if st.button("✨ Load Live Demo Face", use_container_width=True, type="primary"):
+                st.session_state.tab1_cleared = False
+                st.rerun()
+        st.info(
+            "Output cleared! **Drop any portrait photo above** to automatically generate 4 seamless AI hybrid faces, "
+            "a geometric morph GIF, and 6 studio styles — or click **✨ Load Live Demo Face**."
+        )
+        return
+
+    # Determine active source photo
     is_user_upload = False
     if uploaded is not None:
         active_bytes = uploaded.getvalue()
@@ -312,7 +351,7 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
     else:
         demo_seed = CURATED_HD_SEEDS[st.session_state.demo_idx % len(CURATED_HD_SEEDS)]
         if engine.arch == "pgan_celebahq_256":
-            active_bytes = _cached_curated_face_bytes(demo_seed, min(truncation, 0.70))
+            active_bytes = _cached_curated_face_bytes(demo_seed, min(truncation, 0.68))
         else:
             res = engine.generate_single(
                 seed=demo_seed, truncation=truncation, upscale=4, sharpen=True
@@ -320,12 +359,17 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
             active_bytes = images_to_png_bytes(res.images[0])
         source_name = f"demo_{demo_seed}"
 
-    # Select 4 distinct AI partner seeds (excluding the demo seed if in demo mode)
+    seed_bank = {
+        "Masculine": MASCULINE_SEEDS,
+        "Feminine": FEMININE_SEEDS,
+        "Balanced": BALANCED_SEEDS,
+    }[vibe]
+    demo_seed_cur = CURATED_HD_SEEDS[st.session_state.demo_idx % len(CURATED_HD_SEEDS)]
+    pool = [s for s in seed_bank if is_user_upload or s != demo_seed_cur] or seed_bank
     offset = int(st.session_state.partner_offset)
-    pool = [s for s in CURATED_HD_SEEDS if is_user_upload or s != CURATED_HD_SEEDS[st.session_state.demo_idx % len(CURATED_HD_SEEDS)]]
     partner_seeds = tuple(pool[(offset + i) % len(pool)] for i in range(4))
 
-    with st.spinner("Aligning 478 facial landmarks, mixing 4 brand-new AI hybrid faces & rendering 6 styles..."):
+    with st.spinner("Leveling eyes with 478 landmarks, Poisson-fusing 4 AI hybrids & rendering 6 styles..."):
         face_ok, lm_ok, aligned_user, hybrids, styles, gif_bytes = _cached_full_auto_pack(
             active_bytes,
             partner_seeds,
@@ -334,12 +378,11 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
         )
 
     digest = hashlib.md5(active_bytes + str(partner_seeds).encode()).hexdigest()[:6]
-
-    # Combine all generated images (4 AI Hybrids + 6 Styles) into 1 convenient ZIP download
     all_pack = {**hybrids, **styles}
-    with zip_col:
+
+    with action_col:
         st.download_button(
-            label="Download All 10 (ZIP)",
+            label="Download All 10 Images (ZIP)",
             data=images_to_zip_bytes(all_pack),
             file_name=f"pixelpersona_{source_name}_{digest}.zip",
             mime="application/zip",
@@ -347,15 +390,17 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
             type="primary",
         )
 
-    # ------------------------------------------------------------------
-    # SECTION 1: 4 BRAND-NEW REALISTIC AI HYBRID FACES (HEADLINE FEATURE)
-    # ------------------------------------------------------------------
+    # SECTION 1: 4 SEAMLESS POISSON AI HYBRID FACES
     status_text = (
-        "Your uploaded face fused automatically with 4 AI personas"
+        "Your uploaded face seamlessly fused with 4 AI studio portraits"
         if is_user_upload
         else "Live Demo — Upload your own photo above to automatically mix YOUR face with AI"
     )
-    align_tag = "478-Point Landmark Warp Active" if lm_ok else ("Face Framed" if face_ok else "Auto Framed")
+    align_tag = (
+        "Eye-Aligned + Poisson Seamless Fusion"
+        if lm_ok
+        else ("Face Framed" if face_ok else "Auto Framed")
+    )
     st.markdown(
         f'<div class="pp-section-title">1. Your 4 Brand-New AI Hybrid Faces</div>'
         f'<div class="pp-section-sub">{status_text} · <strong>{align_tag}</strong> · 512×512 PNG</div>',
@@ -364,7 +409,7 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
 
     h_cols = st.columns(4, gap="medium")
     for idx, (title, h_img) in enumerate(hybrids.items()):
-        sub = HYBRID_PARTNER_PRESETS[idx][1] if idx < len(HYBRID_PARTNER_PRESETS) else "Realistic AI Hybrid"
+        sub = HYBRID_LABELS[idx][1] if idx < len(HYBRID_LABELS) else "Seamless AI Hybrid"
         with h_cols[idx]:
             with st.container(border=True):
                 st.markdown(
@@ -382,20 +427,18 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
                     key=f"dl_hyb_{idx}_{digest}",
                 )
 
-    # ------------------------------------------------------------------
-    # SECTION 2: BEFORE -> AFTER GEOMETRIC MORPH SPOTLIGHT
-    # ------------------------------------------------------------------
+    # SECTION 2: BEFORE -> GEOMETRIC MORPH -> FEATURED HYBRID
     st.markdown(
         '<div class="pp-section-title" style="margin-top:0.85rem;">2. Seamless Face Transformation Morph</div>'
-        '<div class="pp-section-sub">Your aligned photo smoothly warping geometrically into your new AI Hybrid face.</div>',
+        '<div class="pp-section-sub">Your eye-aligned photo smoothly morphing into your featured AI Hybrid.</div>',
         unsafe_allow_html=True,
     )
     m1, m2, m3 = st.columns(3, gap="medium")
     with m1:
         with st.container(border=True):
             st.markdown(
-                '<div class="pp-style-title">Your Aligned Photo</div>'
-                '<div class="pp-style-desc">Auto face-detected · 512×512</div>',
+                '<div class="pp-style-title">Your Eye-Aligned Photo</div>'
+                '<div class="pp-style-desc">Tilt-leveled · canonical scale · 512×512</div>',
                 unsafe_allow_html=True,
             )
             st.image(aligned_user, use_container_width=True)
@@ -403,7 +446,7 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
         with st.container(border=True):
             st.markdown(
                 '<div class="pp-style-title">Live Geometric Morph GIF</div>'
-                '<div class="pp-style-desc">True eye/nose/lip landmark warp</div>',
+                '<div class="pp-style-desc">478-landmark Delaunay triangle morph</div>',
                 unsafe_allow_html=True,
             )
             st.image(gif_bytes, use_container_width=True)
@@ -425,12 +468,10 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
             )
             st.image(first_img, use_container_width=True)
 
-    # ------------------------------------------------------------------
     # SECTION 3: 6 STYLIZED STUDIO PROFILE PICTURES
-    # ------------------------------------------------------------------
     st.markdown(
         '<div class="pp-section-title" style="margin-top:0.85rem;">3. Your 6 Stylized Studio Profile Pictures</div>'
-        '<div class="pp-section-sub">Instant editorial looks generated automatically from your photo.</div>',
+        '<div class="pp-section-sub">Instant editorial looks generated automatically from your aligned portrait.</div>',
         unsafe_allow_html=True,
     )
 
@@ -457,223 +498,88 @@ def _render_photo_to_persona_tab(engine: FaceSynthesizer, truncation: float) -> 
                     )
 
 
-def _render_ai_generator_tab(
-    engine: FaceSynthesizer,
-    truncation: float,
-    upscale: int,
-    sharpen: bool,
-) -> None:
-    st.session_state.setdefault("gen_curated_idx", 0)
-    st.session_state.setdefault("gen_seed", CURATED_HD_SEEDS[0])
-    st.session_state.setdefault("gen_mode", "Single Portrait")
-    for idx in range(4):
-        st.session_state.setdefault(f"latent_z_{idx}", 0.0)
-
-    st.markdown(
-        '<div class="pp-section-title">Photorealistic AI Portrait Generator</div>'
-        '<div class="pp-section-sub">Synthesize brand-new, high-resolution synthetic faces from scratch in one click.</div>',
-        unsafe_allow_html=True,
-    )
-
-    c1, c2, c3 = st.columns([1.2, 1.2, 1.4], gap="medium")
-    with c1:
-        if st.button("✨ Generate Next HD Face", use_container_width=True, type="primary"):
-            st.session_state.gen_curated_idx = (st.session_state.gen_curated_idx + 1) % len(
-                CURATED_HD_SEEDS
-            )
-            st.session_state.gen_seed = CURATED_HD_SEEDS[st.session_state.gen_curated_idx]
-            st.rerun()
-    with c2:
-        if st.button("🎲 Surprise Wildcard Seed", use_container_width=True):
-            st.session_state.gen_seed = random.randint(1, 999_999)
-            st.rerun()
-    with c3:
-        mode = st.radio(
-            "View Mode",
-            ["Single Portrait", "4-Face Studio Grid"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="gen_mode",
-        )
-
-    overrides: dict[int, float] = {}
-    attr_values: dict[str, float] | None = None
-
-    with st.expander("Optional: Custom Seed, Latent Directions & Attribute Controls", expanded=False):
-        seed_in = int(
-            st.number_input(
-                "Lock Identity Seed",
-                min_value=0,
-                max_value=999_999,
-                value=int(st.session_state.gen_seed),
-                step=1,
-            )
-        )
-        st.session_state.gen_seed = seed_in
-
-        z_cols = st.columns(2)
-        for idx in range(4):
-            with z_cols[idx % 2]:
-                val = st.slider(
-                    f"Latent Direction z[{idx}]",
-                    -2.5,
-                    2.5,
-                    float(st.session_state[f"latent_z_{idx}"]),
-                    0.1,
-                    key=f"s_z_{idx}",
-                )
-                st.session_state[f"latent_z_{idx}"] = val
-                if abs(val) > 1e-6:
-                    overrides[idx] = val
-
-        if engine.supports_attributes:
-            st.markdown("##### Facial Attribute Sliders (v2 Conditional)")
-            attr_values = {}
-            a_cols = st.columns(2)
-            for idx, attr_name in enumerate(engine.attributes):
-                label = ATTRIBUTE_DISPLAY_LABELS.get(attr_name, attr_name.replace("_", " "))
-                st.session_state.setdefault(f"attr_{attr_name}", 0.0)
-                with a_cols[idx % 2]:
-                    attr_values[attr_name] = st.slider(
-                        label, -1.0, 1.0, float(st.session_state[f"attr_{attr_name}"]), 0.1
-                    )
-                    st.session_state[f"attr_{attr_name}"] = attr_values[attr_name]
-
-    seed = int(st.session_state.gen_seed)
-
-    if mode == "Single Portrait":
-        with st.spinner("Synthesizing crisp studio portrait..."):
-            result = engine.generate_single(
-                seed=seed,
-                truncation=truncation,
-                latent_overrides=overrides,
-                attr_values=attr_values,
-                upscale=upscale,
-                sharpen=sharpen,
-            )
-        face = result.images[0]
-
-        p_col, info_col = st.columns([1.15, 1.0], gap="large")
-        with p_col:
-            with st.container(border=True):
-                st.image(face, use_container_width=True)
-        with info_col:
-            with st.container(border=True):
-                st.markdown(
-                    f'<div class="pp-style-title">AI Persona #{seed}</div>'
-                    f'<div class="pp-style-desc">100% synthetic neural portrait · {result.resolution}×{result.resolution}px</div>',
-                    unsafe_allow_html=True,
-                )
-                m1, m2 = st.columns(2)
-                m1.metric("Resolution", f"{result.resolution}px")
-                m2.metric("Render Time", f"{result.latency_ms:.0f} ms")
-                st.write("")
-                st.download_button(
-                    label="Download HD Portrait (PNG)",
-                    data=images_to_png_bytes(face),
-                    file_name=f"pixelpersona_ai_seed{seed}_{result.resolution}px.png",
-                    mime="image/png",
-                    use_container_width=True,
-                    type="primary",
-                )
-                if st.button("✨ Mix This Face into 4 AI Hybrids", use_container_width=True):
-                    st.session_state["custom_sent_bytes"] = images_to_png_bytes(face)
-                    st.session_state["custom_sent_label"] = f"ai_seed_{seed}"
-                    st.success("Sent! Open the **Photo → AI Hybrid** tab to see all 4 hybrids & 6 styles.")
-    else:
-        start_idx = st.session_state.gen_curated_idx
-        batch_seeds = [
-            CURATED_HD_SEEDS[(start_idx + i) % len(CURATED_HD_SEEDS)] for i in range(4)
-        ]
-        with st.spinner("Synthesizing 4-face studio collection..."):
-            imgs = [
-                engine.generate_single(
-                    seed=s,
-                    truncation=truncation,
-                    attr_values=attr_values,
-                    upscale=1 if engine.image_size >= 256 else upscale,
-                    sharpen=sharpen,
-                ).images[0]
-                for s in batch_seeds
-            ]
-        cols = st.columns(4, gap="medium")
-        for idx, (s, img) in enumerate(zip(batch_seeds, imgs)):
-            with cols[idx]:
-                with st.container(border=True):
-                    st.image(img, use_container_width=True)
-                    st.caption(f"Persona #{s}")
-
-        sheet = images_to_grid(imgs, cols=4, padding=8)
-        dl1, dl2 = st.columns(2)
-        dl1.download_button(
-            "Download 4-Face Strip (PNG)",
-            data=images_to_png_bytes(sheet),
-            file_name="pixelpersona_studio_strip.png",
-            mime="image/png",
-            use_container_width=True,
-            type="primary",
-        )
-        dl2.download_button(
-            "Download All 4 Faces (ZIP)",
-            data=images_to_zip_bytes(imgs, prefix="pixelpersona"),
-            file_name="pixelpersona_4pack.zip",
-            mime="application/zip",
-            use_container_width=True,
-        )
-
-
 def _render_morph_tab(
     engine: FaceSynthesizer,
     truncation: float,
     upscale: int,
     sharpen: bool,
 ) -> None:
+    st.session_state.setdefault("tab2_nonce", 0)
+    st.session_state.setdefault("tab2_demo_active", False)
+
     st.markdown(
         '<div class="pp-section-title">True 2-Photo Face Mixer & Morph Studio</div>'
-        '<div class="pp-section-sub">Upload any 2 photos to create a brand-new mixed person with 478-point landmark warping, or morph 2 AI faces via SLERP.</div>',
+        '<div class="pp-section-sub">Upload any 2 photos to create a brand-new mixed person with canonical eye alignment & landmark warping, or morph 2 AI faces via SLERP.</div>',
         unsafe_allow_html=True,
     )
 
-    morph_source = st.radio(
-        "Mixer Mode",
-        ["Mix 2 Uploaded Photos → New Person", "Auto AI Face Morph (SLERP)"],
-        horizontal=True,
-        label_visibility="collapsed",
-    )
+    top_l, top_r = st.columns([2.6, 1.0], gap="medium")
+    with top_l:
+        morph_source = st.radio(
+            "Mixer Mode",
+            ["Mix 2 Uploaded Photos → New Person", "Auto AI Face Morph (SLERP)"],
+            horizontal=True,
+            label_visibility="collapsed",
+        )
+    with top_r:
+        if st.button("🗑️ Reset / Clear", use_container_width=True, key="btn_reset_tab2"):
+            st.session_state.tab2_nonce += 1
+            st.session_state.tab2_demo_active = False
+            st.rerun()
 
     if morph_source == "Mix 2 Uploaded Photos → New Person":
         u1, u2 = st.columns(2, gap="medium")
         with u1:
-            photo_a = st.file_uploader("Upload Photo A (Person 1)", type=["jpg", "jpeg", "png", "webp"], key="morph_up_a")
-        with u2:
-            photo_b = st.file_uploader("Upload Photo B (Person 2)", type=["jpg", "jpeg", "png", "webp"], key="morph_up_b")
-
-        if photo_a is None or photo_b is None:
-            st.info(
-                "Upload **Photo A** and **Photo B** above — PixelPersona will automatically align eyes, nose, and lips "
-                "using 478 facial landmarks to create a **brand-new realistic mixed person** + animated morph GIF."
+            photo_a = st.file_uploader(
+                "Upload Photo A (Person 1)",
+                type=["jpg", "jpeg", "png", "webp"],
+                key=f"morph_up_a_{st.session_state.tab2_nonce}",
             )
-            return
+        with u2:
+            photo_b = st.file_uploader(
+                "Upload Photo B (Person 2)",
+                type=["jpg", "jpeg", "png", "webp"],
+                key=f"morph_up_b_{st.session_state.tab2_nonce}",
+            )
 
-        with st.spinner("Aligning 478 landmarks on both photos and synthesizing brand-new mixed face..."):
-            lm_ok, aligned_a, aligned_b, mixes, gif_bytes, strip = _cached_two_photo_mix(
-                photo_a.getvalue(), photo_b.getvalue()
+        bytes_a: bytes | None = photo_a.getvalue() if photo_a is not None else None
+        bytes_b: bytes | None = photo_b.getvalue() if photo_b is not None else None
+
+        if bytes_a is None or bytes_b is None:
+            if st.session_state.tab2_demo_active and engine.arch == "pgan_celebahq_256":
+                bytes_a = _cached_curated_face_bytes(132, 0.68)
+                bytes_b = _cached_curated_face_bytes(169, 0.68)
+            else:
+                info_c, demo_c = st.columns([2.6, 1.0], gap="medium")
+                with info_c:
+                    st.info(
+                        "Upload **Photo A** and **Photo B** above — PixelPersona will level both faces by their eyes "
+                        "and warp 478 landmarks to synthesize a **brand-new realistic mixed person** + morph GIF."
+                    )
+                with demo_c:
+                    if st.button("✨ Try Demo 2-Photo Mix", use_container_width=True, type="primary"):
+                        st.session_state.tab2_demo_active = True
+                        st.rerun()
+                return
+
+        with st.spinner("Leveling eyes, warping 478 landmarks, and synthesizing brand-new mixed face..."):
+            lm_ok, aligned_a, aligned_b, mixes, gif_bytes, _ = _cached_two_photo_mix(
+                bytes_a, bytes_b
             )
 
         if lm_ok:
-            st.success("478 facial landmarks matched on both photos — seamless new mixed person created!")
+            st.success("478 facial landmarks aligned on both photos — seamless new mixed person created!")
         else:
             st.warning("Could not detect clear frontal landmarks on one photo — used smooth studio blend fallback.")
 
-        # Featured Equation Row: Photo A + Photo B = Brand-New 50/50 Mixed Face
         eq1, eq2, eq3 = st.columns(3, gap="medium")
         with eq1:
             with st.container(border=True):
-                st.markdown('<div class="pp-style-title">Photo A (Aligned)</div>', unsafe_allow_html=True)
+                st.markdown('<div class="pp-style-title">Photo A (Eye-Aligned)</div>', unsafe_allow_html=True)
                 st.image(aligned_a, use_container_width=True)
         with eq2:
             with st.container(border=True):
-                st.markdown('<div class="pp-style-title">Photo B (Aligned)</div>', unsafe_allow_html=True)
+                st.markdown('<div class="pp-style-title">Photo B (Eye-Aligned)</div>', unsafe_allow_html=True)
                 st.image(aligned_b, use_container_width=True)
         with eq3:
             mixed_50 = mixes["50% / 50% Balanced Mix"]
@@ -692,9 +598,8 @@ def _render_morph_tab(
                     type="primary",
                 )
 
-        # 3 Mix Variations + Animated Geometric Morph GIF
         st.markdown(
-            '<div class="pp-section-title" style="margin-top:0.75rem;">Mix Variations & True Geometric Morph GIF</div>',
+            '<div class="pp-section-title" style="margin-top:0.75rem;">Mix Ratios & True Geometric Morph GIF</div>',
             unsafe_allow_html=True,
         )
         v_cols = st.columns(4, gap="medium")
@@ -709,7 +614,7 @@ def _render_morph_tab(
                         file_name=f"pixelpersona_mix_{idx + 1}.png",
                         mime="image/png",
                         use_container_width=True,
-                        key=f"dl_2mix_{idx}",
+                        key=f"dl_2mix_{idx}_{st.session_state.tab2_nonce}",
                     )
         with v_cols[3]:
             with st.container(border=True):
@@ -807,6 +712,179 @@ def _render_morph_tab(
                 cols[idx % len(cols)].image(frame, caption=f"α={alpha:.2f}", use_container_width=True)
 
 
+def _render_ai_generator_tab(
+    engine: FaceSynthesizer,
+    truncation: float,
+    upscale: int,
+    sharpen: bool,
+) -> None:
+    st.session_state.setdefault("gen_curated_idx", 0)
+    st.session_state.setdefault("gen_seed", CURATED_HD_SEEDS[0])
+    st.session_state.setdefault("gen_mode", "Single Portrait")
+    for idx in range(4):
+        st.session_state.setdefault(f"latent_z_{idx}", 0.0)
+
+    st.markdown(
+        '<div class="pp-section-title">Photorealistic AI Portrait Generator</div>'
+        '<div class="pp-section-sub">Synthesize brand-new, high-resolution synthetic faces from scratch in one click.</div>',
+        unsafe_allow_html=True,
+    )
+
+    c1, c2, c3, c4 = st.columns([1.2, 1.1, 1.3, 0.8], gap="medium")
+    with c1:
+        if st.button("✨ Generate Next HD Face", use_container_width=True, type="primary"):
+            st.session_state.gen_curated_idx = (st.session_state.gen_curated_idx + 1) % len(
+                CURATED_HD_SEEDS
+            )
+            st.session_state.gen_seed = CURATED_HD_SEEDS[st.session_state.gen_curated_idx]
+            st.rerun()
+    with c2:
+        if st.button("🎲 Wildcard Seed", use_container_width=True):
+            st.session_state.gen_seed = random.randint(1, 999_999)
+            st.rerun()
+    with c3:
+        mode = st.radio(
+            "View Mode",
+            ["Single Portrait", "4-Face Studio Grid"],
+            horizontal=True,
+            label_visibility="collapsed",
+            key="gen_mode",
+        )
+    with c4:
+        if st.button("🔄 Reset", use_container_width=True, key="btn_reset_gen"):
+            st.session_state.gen_curated_idx = 0
+            st.session_state.gen_seed = CURATED_HD_SEEDS[0]
+            for idx in range(4):
+                st.session_state[f"latent_z_{idx}"] = 0.0
+            st.rerun()
+
+    overrides: dict[int, float] = {}
+    attr_values: dict[str, float] | None = None
+
+    with st.expander("Optional: Custom Seed, Latent Directions & Attribute Controls", expanded=False):
+        seed_in = int(
+            st.number_input(
+                "Lock Identity Seed",
+                min_value=0,
+                max_value=999_999,
+                value=int(st.session_state.gen_seed),
+                step=1,
+            )
+        )
+        st.session_state.gen_seed = seed_in
+
+        z_cols = st.columns(2)
+        for idx in range(4):
+            with z_cols[idx % 2]:
+                val = st.slider(
+                    f"Latent Direction z[{idx}]",
+                    -2.5,
+                    2.5,
+                    float(st.session_state[f"latent_z_{idx}"]),
+                    0.1,
+                    key=f"s_z_{idx}",
+                )
+                st.session_state[f"latent_z_{idx}"] = val
+                if abs(val) > 1e-6:
+                    overrides[idx] = val
+
+        if engine.supports_attributes:
+            st.markdown("##### Facial Attribute Sliders (v2 Conditional)")
+            attr_values = {}
+            a_cols = st.columns(2)
+            for idx, attr_name in enumerate(engine.attributes):
+                label = ATTRIBUTE_DISPLAY_LABELS.get(attr_name, attr_name.replace("_", " "))
+                st.session_state.setdefault(f"attr_{attr_name}", 0.0)
+                with a_cols[idx % 2]:
+                    attr_values[attr_name] = st.slider(
+                        label, -1.0, 1.0, float(st.session_state[f"attr_{attr_name}"]), 0.1
+                    )
+                    st.session_state[f"attr_{attr_name}"] = attr_values[attr_name]
+
+    seed = int(st.session_state.gen_seed)
+
+    if mode == "Single Portrait":
+        with st.spinner("Synthesizing crisp studio portrait..."):
+            result = engine.generate_single(
+                seed=seed,
+                truncation=truncation,
+                latent_overrides=overrides,
+                attr_values=attr_values,
+                upscale=upscale,
+                sharpen=sharpen,
+            )
+        face = result.images[0]
+
+        p_col, info_col = st.columns([1.15, 1.0], gap="large")
+        with p_col:
+            with st.container(border=True):
+                st.image(face, use_container_width=True)
+        with info_col:
+            with st.container(border=True):
+                st.markdown(
+                    f'<div class="pp-style-title">AI Persona #{seed}</div>'
+                    f'<div class="pp-style-desc">100% synthetic neural portrait · {result.resolution}×{result.resolution}px</div>',
+                    unsafe_allow_html=True,
+                )
+                m1, m2 = st.columns(2)
+                m1.metric("Resolution", f"{result.resolution}px")
+                m2.metric("Render Time", f"{result.latency_ms:.0f} ms")
+                st.write("")
+                st.download_button(
+                    label="Download HD Portrait (PNG)",
+                    data=images_to_png_bytes(face),
+                    file_name=f"pixelpersona_ai_seed{seed}_{result.resolution}px.png",
+                    mime="image/png",
+                    use_container_width=True,
+                    type="primary",
+                )
+                if st.button("✨ Mix This Face into 4 AI Hybrids", use_container_width=True):
+                    st.session_state["custom_sent_bytes"] = images_to_png_bytes(face)
+                    st.session_state["custom_sent_label"] = f"ai_seed_{seed}"
+                    st.session_state.tab1_cleared = False
+                    st.success("Sent! Open the **Photo → AI Hybrid** tab to see all 4 hybrids & 6 styles.")
+    else:
+        start_idx = st.session_state.gen_curated_idx
+        batch_seeds = [
+            CURATED_HD_SEEDS[(start_idx + i) % len(CURATED_HD_SEEDS)] for i in range(4)
+        ]
+        with st.spinner("Synthesizing 4-face studio collection..."):
+            imgs = [
+                engine.generate_single(
+                    seed=s,
+                    truncation=truncation,
+                    attr_values=attr_values,
+                    upscale=1 if engine.image_size >= 256 else upscale,
+                    sharpen=sharpen,
+                ).images[0]
+                for s in batch_seeds
+            ]
+        cols = st.columns(4, gap="medium")
+        for idx, (s, img) in enumerate(zip(batch_seeds, imgs)):
+            with cols[idx]:
+                with st.container(border=True):
+                    st.image(img, use_container_width=True)
+                    st.caption(f"Persona #{s}")
+
+        sheet = images_to_grid(imgs, cols=4, padding=8)
+        dl1, dl2 = st.columns(2)
+        dl1.download_button(
+            "Download 4-Face Strip (PNG)",
+            data=images_to_png_bytes(sheet),
+            file_name="pixelpersona_studio_strip.png",
+            mime="image/png",
+            use_container_width=True,
+            type="primary",
+        )
+        dl2.download_button(
+            "Download All 4 Faces (ZIP)",
+            data=images_to_zip_bytes(imgs, prefix="pixelpersona"),
+            file_name="pixelpersona_4pack.zip",
+            mime="application/zip",
+            use_container_width=True,
+        )
+
+
 def _render_ml_lab_tab(
     engine: FaceSynthesizer,
     truncation: float,
@@ -860,7 +938,7 @@ def _render_ml_lab_tab(
         cols[5].markdown('<div class="pp-eq-symbol">=</div>', unsafe_allow_html=True)
         cols[6].image(out["result"], caption="Synthesized Result", use_container_width=True)
 
-    st.markdown("##### Architecture Evolution (v1 Prototype → v2 Conditional → Studio HD + 478-Point Mixer)")
+    st.markdown("##### Architecture Evolution (v1 Prototype → v2 Conditional → Studio HD + Poisson Mixer)")
     st.table(
         [
             {
@@ -874,9 +952,9 @@ def _render_ml_lab_tab(
                 "Key Features": "Bilinear+Conv ResBlocks, FiLM 12-attribute control, Self-Attention, Spectral Norm, DiffAugment, EMA, FID (Colab GPU trainable)",
             },
             {
-                "Engine": "Studio HD PGAN + 478-Point Face Mixer",
+                "Engine": "Studio HD PGAN + Canonical Poisson Mixer",
                 "Resolution": "256×256 → 512×512",
-                "Key Features": "CelebA-HQ Progressive GAN + MediaPipe 478-landmark Delaunay warping & LAB lighting harmonization for realistic AI hybrids & 2-photo mixing",
+                "Key Features": "CelebA-HQ Progressive GAN + 478-landmark canonical eye alignment, Delaunay warping, LAB lighting match & OpenCV Poisson seamless cloning",
             },
         ]
     )

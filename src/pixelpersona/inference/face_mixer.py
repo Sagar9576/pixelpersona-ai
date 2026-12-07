@@ -1,20 +1,24 @@
-"""Landmark-aligned geometric face mixing and morphing engine for PixelPersona AI.
+"""Canonical eye-aligned 478-landmark face mixing & geometric morphing engine.
 
-Uses MediaPipe's 478-point Face Landmarker, LAB facial skin-tone/lighting
-harmonization, and SciPy Delaunay triangle affine warping so two faces merge
-into a crisp, photorealistic new person with aligned eyes, nose, lips, and
-jawline (zero ghosting / double-eyes).
+Pipeline for real-world photos and AI studio portraits:
+1. Canonical similarity alignment using MediaPipe 478-point eye/mouth landmarks
+   (levels head tilt and normalizes scale so selfies align cleanly with any target).
+2. LAB facial skin-tone & lighting harmonization inside the facial oval.
+3. SciPy Delaunay triangle affine warping (pixel-exact eye/nose/lip alignment).
+4. OpenCV Poisson seamless cloning (cv2.NORMAL_CLONE) blended with feathered
+   harmonization for invisible boundaries and zero hair/background ghosting.
 """
 
 from __future__ import annotations
 
+import math
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageEnhance, ImageFilter
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from scipy.spatial import Delaunay
 
 from pixelpersona.inference.persona_studio import auto_align_face
@@ -24,32 +28,31 @@ FACE_LANDMARKER_URL = (
     "face_landmarker/float16/latest/face_landmarker.task"
 )
 
-# Clean, well-spaced anatomical subset of MediaPipe 478 landmarks:
-# face oval, eyebrows, eye contours + irises, nose bridge/tip/wings, outer & inner lips, cheeks.
+# Clean anatomical landmarks across oval, brows, eyes + irises, nose, lips, cheeks.
 KEY_LANDMARK_INDICES: tuple[int, ...] = (
-    # Face oval (24 points)
     10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
     397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
     172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
-    # Eyebrows (10 points)
     70, 63, 105, 66, 107,
     336, 296, 334, 293, 300,
-    # Left & Right Eyes + Iris centers (18 points)
     33, 160, 158, 133, 153, 144, 468,
     362, 385, 387, 263, 373, 380, 473,
-    # Nose bridge, tip & nostrils (9 points)
     168, 6, 197, 195, 5, 4, 1, 98, 327,
-    # Outer & inner lips (14 points)
     61, 40, 37, 0, 267, 270, 291, 321, 314, 17, 84, 91, 13, 14,
-    # Cheeks & chin structure (4 points)
     50, 280, 205, 425,
 )
 
-# Outer oval indices (in clockwise order) for computing a clean facial mask
 FACE_OVAL_INDICES: tuple[int, ...] = (
     10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288,
     397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136,
     172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+)
+
+# Inner facial features (eyebrows, eyes, nose, lips, cheeks, chin) for tighter seamless clone mask
+INNER_FACE_INDICES: tuple[int, ...] = (
+    70, 63, 105, 66, 107, 336, 296, 334, 293, 300,
+    356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+    152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127,
 )
 
 _LANDMARKER = None
@@ -88,15 +91,84 @@ def _get_landmarker():
     options = mp_vision.FaceLandmarkerOptions(
         base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
         num_faces=1,
-        min_face_detection_confidence=0.35,
-        min_face_presence_confidence=0.35,
+        min_face_detection_confidence=0.30,
+        min_face_presence_confidence=0.30,
     )
     _LANDMARKER = (mp, mp_vision.FaceLandmarker.create_from_options(options))
     return _LANDMARKER
 
 
+def _detect_raw_landmarks(rgb: np.ndarray) -> np.ndarray | None:
+    """Return full (N, 2) pixel coordinates for all detected MediaPipe landmarks."""
+    bundle = _get_landmarker()
+    if bundle is None:
+        return None
+    mp, detector = bundle
+    h, w = rgb.shape[:2]
+    mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+    result = detector.detect(mp_img)
+    if not result.face_landmarks:
+        return None
+    lms = result.face_landmarks[0]
+    return np.array([[lm.x * (w - 1), lm.y * (h - 1)] for lm in lms], dtype=np.float32)
+
+
+def align_face_canonical(
+    image: Image.Image,
+    target_size: int = 512,
+) -> tuple[Image.Image, bool]:
+    """Level head roll and normalize face scale using exact MediaPipe eye coordinates.
+
+    Places left/right eye centers cleanly at canonical portrait positions
+    ``(0.35*S, 0.43*S)`` and ``(0.65*S, 0.43*S)`` so tilted or zoomed selfies
+    warp cleanly onto studio portraits with minimal distortion.
+    """
+    img = ImageOps.exif_transpose(image).convert("RGB")
+    w, h = img.size
+    rgb = np.asarray(img, dtype=np.uint8)
+
+    # Detect on a reasonably sized copy for speed and accuracy
+    det_scale = min(1.0, 1024.0 / max(w, h))
+    det_rgb = (
+        cv2.resize(rgb, (max(1, int(w * det_scale)), max(1, int(h * det_scale))))
+        if det_scale < 1.0
+        else rgb
+    )
+    raw_lms = _detect_raw_landmarks(det_rgb)
+    if raw_lms is None:
+        return auto_align_face(img, target_size=target_size)
+
+    pts = raw_lms / det_scale
+    # Eye centers via inner+outer eye corners (rock-solid even with glasses/blinks)
+    left_eye = 0.5 * (pts[33] + pts[133])
+    right_eye = 0.5 * (pts[362] + pts[263])
+
+    dx = float(right_eye[0] - left_eye[0])
+    dy = float(right_eye[1] - left_eye[1])
+    iod = math.hypot(dx, dy)
+    if iod < 8.0:
+        return auto_align_face(img, target_size=target_size)
+
+    angle_deg = math.degrees(math.atan2(dy, dx))
+    desired_iod = 0.29 * target_size
+    scale = desired_iod / iod
+    eye_center = (float(0.5 * (left_eye[0] + right_eye[0])), float(0.5 * (left_eye[1] + right_eye[1])))
+
+    mat = cv2.getRotationMatrix2D(eye_center, angle_deg, scale)
+    mat[0, 2] += (0.50 * target_size) - eye_center[0]
+    mat[1, 2] += (0.43 * target_size) - eye_center[1]
+
+    aligned_rgb = cv2.warpAffine(
+        rgb,
+        mat,
+        (target_size, target_size),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+    return Image.fromarray(aligned_rgb), True
+
+
 def _boundary_points(w: int, h: int) -> np.ndarray:
-    """16 evenly spaced anchor points around the image frame border."""
     xs = [0, w // 4, w // 2, (3 * w) // 4, w - 1]
     ys = [0, h // 4, h // 2, (3 * h) // 4, h - 1]
     pts: list[tuple[float, float]] = []
@@ -110,32 +182,19 @@ def _boundary_points(w: int, h: int) -> np.ndarray:
 
 
 def detect_face_landmarks(img: Image.Image) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """Detect curated facial keypoints + border anchors and facial oval polygon.
-
-    Returns ``(control_points, oval_polygon)`` in pixel coordinates, or ``(None, None)``
-    if no face is detected.
-    """
-    bundle = _get_landmarker()
-    if bundle is None:
-        return None, None
-
-    mp, detector = bundle
+    """Detect curated facial keypoints + border anchors and facial oval polygon."""
     rgb = np.ascontiguousarray(np.asarray(img.convert("RGB"), dtype=np.uint8))
     h, w = rgb.shape[:2]
-
-    mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-    result = detector.detect(mp_img)
-    if not result.face_landmarks:
+    raw = _detect_raw_landmarks(rgb)
+    if raw is None:
         return None, None
 
-    lms = result.face_landmarks[0]
-    max_idx = len(lms) - 1
-
+    max_idx = len(raw) - 1
     face_pts = np.array(
         [
             [
-                float(np.clip(lms[min(i, max_idx)].x * (w - 1), 1.0, w - 2.0)),
-                float(np.clip(lms[min(i, max_idx)].y * (h - 1), 1.0, h - 2.0)),
+                float(np.clip(raw[min(i, max_idx), 0], 1.0, w - 2.0)),
+                float(np.clip(raw[min(i, max_idx), 1], 1.0, h - 2.0)),
             ]
             for i in KEY_LANDMARK_INDICES
         ],
@@ -144,8 +203,8 @@ def detect_face_landmarks(img: Image.Image) -> tuple[np.ndarray | None, np.ndarr
     oval_pts = np.array(
         [
             [
-                float(np.clip(lms[min(i, max_idx)].x * (w - 1), 0.0, w - 1.0)),
-                float(np.clip(lms[min(i, max_idx)].y * (h - 1), 0.0, h - 1.0)),
+                float(np.clip(raw[min(i, max_idx), 0], 0.0, w - 1.0)),
+                float(np.clip(raw[min(i, max_idx), 1], 0.0, h - 1.0)),
             ]
             for i in FACE_OVAL_INDICES
         ],
@@ -161,8 +220,9 @@ def _harmonize_lighting_lab(
     oval_a: np.ndarray,
     oval_b: np.ndarray,
     alpha: float,
+    strength: float = 0.72,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Softly harmonize skin luminance & warmth between two faces in LAB space."""
+    """Harmonize skin luminance & warmth between two faces in LAB space."""
     h, w = img_a.shape[:2]
     mask_a = np.zeros((h, w), dtype=np.uint8)
     mask_b = np.zeros((h, w), dtype=np.uint8)
@@ -183,10 +243,9 @@ def _harmonize_lighting_lab(
     target_mean = (1.0 - alpha) * mean_a + alpha * mean_b
     target_std = (1.0 - alpha) * std_a + alpha * std_b
 
-    # Partial harmonization (65% toward shared target) keeps authentic character while removing seams
     def _adjust(lab: np.ndarray, m: np.ndarray, s: np.ndarray) -> np.ndarray:
-        shifted = (lab - m) * np.clip(target_std / s, 0.72, 1.35) + target_mean
-        blended = lab * 0.35 + shifted * 0.65
+        shifted = (lab - m) * np.clip(target_std / s, 0.70, 1.40) + target_mean
+        blended = lab * (1.0 - strength) + shifted * strength
         return cv2.cvtColor(np.clip(blended, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
 
     return _adjust(lab_a, mean_a, std_a), _adjust(lab_b, mean_b, std_b)
@@ -213,7 +272,6 @@ def _warp_triangle_blend(
         return
 
     h_img, w_img = img_a.shape[:2]
-    # Clamp bounding rects inside image bounds
     x_a, y_a, w_a, h_a = (
         max(0, r_a[0]),
         max(0, r_a[1]),
@@ -262,6 +320,53 @@ def _warp_triangle_blend(
     out_canvas[y_m:y_end, x_m:x_end] = roi * (1.0 - m_crop) + blended[:ch, :cw] * m_crop
 
 
+def _poisson_and_feathered_fuse(
+    warped_rgb: np.ndarray,
+    base_rgb: np.ndarray,
+    oval_pts: np.ndarray,
+) -> np.ndarray:
+    """Fuse warped face into target portrait using Poisson seamlessClone + soft feathering."""
+    h, w = base_rgb.shape[:2]
+    hull = cv2.convexHull(oval_pts.astype(np.int32))
+    raw_mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.fillConvexPoly(raw_mask, hull, 255)
+
+    # Erode cleanly inside hairline/jawline so dark hair never creates Poisson bleed halos
+    k = max(5, int(min(h, w) * 0.032) | 1)
+    inner_mask = cv2.erode(raw_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+
+    # Keep 2px safety margin from image edges required by cv2.seamlessClone
+    inner_mask[:2, :] = 0
+    inner_mask[-2:, :] = 0
+    inner_mask[:, :2] = 0
+    inner_mask[:, -2:] = 0
+
+    blur = max(9, int(min(h, w) * 0.055) | 1)
+    soft_mask = cv2.GaussianBlur(inner_mask.astype(np.float32) / 255.0, (blur, blur), 0)[..., None]
+    feathered = warped_rgb.astype(np.float32) * soft_mask + base_rgb.astype(np.float32) * (1.0 - soft_mask)
+
+    ys, xs = np.where(inner_mask > 0)
+    if len(xs) < 100:
+        return np.clip(feathered, 0, 255).round().astype(np.uint8)
+
+    cx = int(np.clip((xs.min() + xs.max()) // 2, 2, w - 3))
+    cy = int(np.clip((ys.min() + ys.max()) // 2, 2, h - 3))
+    try:
+        poisson_bgr = cv2.seamlessClone(
+            cv2.cvtColor(warped_rgb, cv2.COLOR_RGB2BGR),
+            cv2.cvtColor(base_rgb, cv2.COLOR_RGB2BGR),
+            inner_mask,
+            (cx, cy),
+            cv2.NORMAL_CLONE,
+        )
+        poisson_rgb = cv2.cvtColor(poisson_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+        # 68% Poisson (invisible boundary lighting) + 32% feathered LAB blend (rich skin tone)
+        fused = 0.68 * poisson_rgb + 0.32 * feathered
+        return np.clip(fused, 0, 255).round().astype(np.uint8)
+    except cv2.error:
+        return np.clip(feathered, 0, 255).round().astype(np.uint8)
+
+
 def warp_and_mix_arrays(
     arr_a: np.ndarray,
     arr_b: np.ndarray,
@@ -283,7 +388,6 @@ def warp_and_mix_arrays(
     pts_m = (1.0 - alpha) * pts_a + alpha * pts_b
 
     simplices = tri_simplices if tri_simplices is not None else Delaunay(pts_m).simplices
-    # Initialize canvas with gentle fallback blend so zero uncovered border pixels ever appear
     canvas = (1.0 - alpha) * adj_a.astype(np.float32) + alpha * adj_b.astype(np.float32)
 
     for tri in simplices:
@@ -299,26 +403,25 @@ def warp_and_mix_arrays(
         )
 
     mixed = Image.fromarray(np.clip(canvas, 0, 255).round().astype(np.uint8))
-    # Subtle studio clarity recovery after bilinear triangle warping
     mixed = ImageEnhance.Contrast(mixed).enhance(1.04)
-    mixed = mixed.filter(ImageFilter.UnsharpMask(radius=1.0, percent=70, threshold=3))
+    mixed = mixed.filter(ImageFilter.UnsharpMask(radius=1.0, percent=65, threshold=3))
     return mixed
 
 
 def mix_two_faces(
     image_a: Image.Image,
     image_b: Image.Image,
-    alpha: float = 0.48,
+    alpha: float = 0.50,
     target_size: int = 512,
     already_aligned: bool = False,
 ) -> FaceMixResult:
-    """Align two faces and create 1 brand-new realistic mixed person at ratio ``alpha``."""
+    """Canonically eye-align two photos and create 1 crisp, realistic mixed person."""
     if already_aligned:
         aligned_a = image_a.convert("RGB").resize((target_size, target_size), Image.Resampling.LANCZOS)
         aligned_b = image_b.convert("RGB").resize((target_size, target_size), Image.Resampling.LANCZOS)
     else:
-        aligned_a, _ = auto_align_face(image_a, target_size=target_size)
-        aligned_b, _ = auto_align_face(image_b, target_size=target_size)
+        aligned_a, _ = align_face_canonical(image_a, target_size=target_size)
+        aligned_b, _ = align_face_canonical(image_b, target_size=target_size)
 
     pts_a, oval_a = detect_face_landmarks(aligned_a)
     pts_b, oval_b = detect_face_landmarks(aligned_b)
@@ -336,7 +439,6 @@ def mix_two_faces(
             alpha=alpha,
         )
 
-    # Graceful fallback if one image has no detectable face
     blended = np.clip(
         (1.0 - alpha) * arr_a.astype(np.float32) + alpha * arr_b.astype(np.float32), 0, 255
     ).astype(np.uint8)
@@ -349,42 +451,20 @@ def mix_two_faces(
     )
 
 
-def _make_feathered_face_mask(
-    oval_pts: np.ndarray,
-    h: int,
-    w: int,
-    feather_ratio: float = 0.055,
-) -> np.ndarray:
-    """Create a smooth [0, 1] mask inside the face oval so hair/background stay ghost-free."""
-    hull = cv2.convexHull(oval_pts.astype(np.int32))
-    mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.fillConvexPoly(mask, hull, 255)
-    # Slightly erode so the blend feather stays cleanly inside the hairline/jawline
-    k = max(3, int(min(h, w) * 0.025) | 1)
-    mask = cv2.erode(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    blur = max(7, int(min(h, w) * feather_ratio) | 1)
-    feathered = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (blur, blur), 0)
-    return feathered[..., None]
-
-
 def create_ai_hybrid_persona(
     user_image: Image.Image,
     ai_partner_image: Image.Image,
-    mix_strength: float = 0.48,
+    mix_strength: float = 0.44,
     target_size: int = 512,
     user_already_aligned: bool = False,
 ) -> FaceMixResult:
-    """Fuse the user's facial identity with an AI studio portrait cleanly.
-
-    Warps the user's landmarks onto the AI persona's geometry inside the face oval
-    (combining 52% User + 48% AI features with harmonized LAB skin tone) while
-    preserving the AI portrait's crisp hairstyle and clean studio background
-    so there is ZERO double-hair ghosting!
+    """Seamlessly fuse the user's face with an AI studio portrait using canonical eye
+    alignment, Delaunay triangle warping, LAB harmonization, and Poisson seamlessClone.
     """
     if user_already_aligned:
         aligned_a = user_image.convert("RGB").resize((target_size, target_size), Image.Resampling.LANCZOS)
     else:
-        aligned_a, _ = auto_align_face(user_image, target_size=target_size)
+        aligned_a, _ = align_face_canonical(user_image, target_size=target_size)
     aligned_b = ai_partner_image.convert("RGB").resize((target_size, target_size), Image.Resampling.LANCZOS)
 
     pts_a, oval_a = detect_face_landmarks(aligned_a)
@@ -398,12 +478,10 @@ def create_ai_hybrid_persona(
             aligned_a, aligned_b, alpha=mix_strength, target_size=target_size, already_aligned=True
         )
 
-    h, w = arr_b.shape[:2]
-    # 1. Harmonize user skin lighting cleanly toward the AI studio portrait's lighting
-    adj_a, adj_b = _harmonize_lighting_lab(arr_a, arr_b, oval_a, oval_b, alpha=0.68)
+    # 1. Harmonize user skin tone cleanly toward the AI studio lighting
+    adj_a, adj_b = _harmonize_lighting_lab(arr_a, arr_b, oval_a, oval_b, alpha=0.72, strength=0.78)
 
-    # 2. Warp user's face triangles directly onto AI persona's exact landmark coordinates
-    #    (using a subtle 25% geometry pull toward user so face shape blends naturally too!)
+    # 2. Warp user's face features directly onto AI portrait's exact landmark coordinates
     simplices = Delaunay(pts_b).simplices
     warped_mix = adj_b.astype(np.float32).copy()
     for tri in simplices:
@@ -418,12 +496,13 @@ def create_ai_hybrid_persona(
             alpha=mix_strength,
         )
 
-    # 3. Feather the newly fused hybrid face cleanly into the crisp AI hairstyle & background
-    face_mask = _make_feathered_face_mask(oval_b, h, w)
-    composite = warped_mix * face_mask + adj_b.astype(np.float32) * (1.0 - face_mask)
-    hybrid = Image.fromarray(np.clip(composite, 0, 255).round().astype(np.uint8))
-    hybrid = ImageEnhance.Contrast(hybrid).enhance(1.04)
-    hybrid = hybrid.filter(ImageFilter.UnsharpMask(radius=1.0, percent=70, threshold=3))
+    warped_u8 = np.clip(warped_mix, 0, 255).round().astype(np.uint8)
+
+    # 3. Seamless Poisson + feathered fusion into the crisp AI hairstyle & background
+    fused = _poisson_and_feathered_fuse(warped_u8, arr_b, oval_b)
+    hybrid = Image.fromarray(fused)
+    hybrid = ImageEnhance.Contrast(hybrid).enhance(1.03)
+    hybrid = hybrid.filter(ImageFilter.UnsharpMask(radius=1.0, percent=65, threshold=3))
 
     return FaceMixResult(
         image=hybrid,
@@ -446,8 +525,8 @@ def geometric_morph_sequence(
         aligned_a = image_a.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
         aligned_b = image_b.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
     else:
-        aligned_a, _ = auto_align_face(image_a, target_size=size)
-        aligned_b, _ = auto_align_face(image_b, target_size=size)
+        aligned_a, _ = align_face_canonical(image_a, target_size=size)
+        aligned_b, _ = align_face_canonical(image_b, target_size=size)
 
     pts_a, oval_a = detect_face_landmarks(aligned_a)
     pts_b, oval_b = detect_face_landmarks(aligned_b)
@@ -458,7 +537,6 @@ def geometric_morph_sequence(
     alphas = np.linspace(0.0, 1.0, max(2, steps))
 
     if pts_a is not None and pts_b is not None and oval_a is not None and oval_b is not None:
-        # Compute one shared midpoint triangulation so triangles never flip between frames!
         mid_pts = 0.5 * pts_a + 0.5 * pts_b
         simplices = Delaunay(mid_pts).simplices
         for a in alphas:
