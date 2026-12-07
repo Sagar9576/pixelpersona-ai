@@ -43,7 +43,7 @@ Upload any portrait (or explore the instant live showcase) and PixelPersona auto
 ```mermaid
 flowchart LR
     UP["Uploaded Photo\n(JPG / PNG / WebP)"] --> ALIGN["Auto EXIF + OpenCV\nFace Align (512×512)"]
-    ALIGN --> PACK["5 Automatic Studio Personas\n+ Smooth Morph GIF + ZIP"]
+    ALIGN --> PACK["6 Automatic Studio Personas\n+ Smooth Morph GIF + ZIP"]
 
     Z["Latent z ~ N(0, I)\n(Truncation ψ + SLERP)"] --> HD["Studio HD PGAN\n(CelebA-HQ 256×256 EMA)"]
     Z --> V2["ConditionalResGenerator v2\n(FiLM 12 Attrs + Self-Attention)"]
@@ -87,7 +87,7 @@ pixelpersona-ai/
 │   │   ├── metrics.py                       # Inception-V3 FID calculator & JSON TrainingHistory
 │   │   └── trainer.py                       # AMP mixed-precision GANTrainer with checkpointing
 │   ├── inference/
-│   │   ├── persona_studio.py                # Auto face alignment, 5 crisp 512×512 styles, artifact restoration
+│   │   ├── persona_studio.py                # Auto face alignment, 6 crisp 512×512 styles, artifact restoration
 │   │   ├── latent.py                        # Truncated sampling, SLERP/LERP, latent vector arithmetic
 │   │   └── engine.py                        # Unified FaceSynthesizer (Studio HD, v2 & v1 auto-detection)
 │   └── studio/
@@ -147,6 +147,20 @@ python scripts/train.py \
 python scripts/generate.py --checkpoint models/legacy_dcgan64.pt --mode morph --seed 12 --seed-end 87 --output outputs/morph.gif
 python scripts/evaluate.py --checkpoint models/legacy_dcgan64.pt
 ```
+
+---
+
+## Tech Stack
+
+| Layer | Technologies & Tools | Role in PixelPersona AI |
+|---|---|---|
+| **Language & Runtime** | **Python 3.10+** (`pyproject.toml`, `dataclasses`, type hints) | Core modular package (`src/pixelpersona`), CLI scripts, and Streamlit app |
+| **Deep Learning & Generative AI** | **PyTorch 2.x**, **TorchVision** | Studio HD CelebA-HQ `256×256` Progressive GAN (`PixelNorm`, Equalized LR, EMA), custom `ConditionalResGenerator` + `ProjectionDiscriminator` (`FiLM` Conditional BatchNorm, SAGAN Self-Attention, Spectral Normalization, Hinge Loss, DiffAugment, FP16 AMP), and Inception-V3 FID evaluation |
+| **Legacy Model Interoperability** | **h5py**, **ZIP/HDF5 weight parser** | Lossless conversion of the original Keras 3 `.keras` DCGAN (`generator_model_final.keras`) into native PyTorch `.pt` without requiring TensorFlow at runtime |
+| **Computer Vision & Image Processing** | **OpenCV (`opencv-python-headless`)**, **Pillow (PIL)**, **NumPy**, **SciPy** | EXIF-safe Haar Cascade face detection & framing, LAB CLAHE studio lighting, bilateral/edge-preserving portrait stylization, YCrCb chroma-artifact restoration, Lanczos upscaling, animated GIF encoding, and matrix square-root Fréchet Distance (`scipy.linalg.sqrtm`) |
+| **Interactive Web Studio (Frontend)** | **Streamlit**, **Custom Dark Glassmorphic CSS**, **Matplotlib** | Zero-friction multi-tab Studio UI (Auto Photo → 6 Personas, 1-Click HD Generator, SLERP Morph GIF, Latent Arithmetic, live loss & FID curve viewer) |
+| **Configuration, Experiment Tracking & Training** | **PyYAML**, **tqdm**, **JSON**, **Google Colab / Kaggle GPU** | YAML experiment configs (`64×64` & `128×128`), training progress bars, `training_history.json` telemetry, and 1-click Colab T4 GPU notebook with Colab Secrets |
+| **Testing & Quality** | **pytest** | 13 automated unit & integration tests covering model forward/backward passes, EMA, SLERP math, training smoke tests, checkpoint export/resume, and auto photo-to-persona pipelines |
 
 ---
 
