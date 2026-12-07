@@ -2,19 +2,19 @@
 
 **PixelPersona AI** is a zero-friction generative face studio and modular PyTorch GAN framework built on **CelebA / CelebA-HQ**.
 
-Upload **any portrait photo** for instant automatic face detection, studio lighting enhancement, **5 crisp 512×512 stylized personas**, and an **animated morph GIF**—with zero manual sliders required. Or synthesize brand-new **256×256 → 512×512 photorealistic AI faces** and silky-smooth **SLERP morphing GIFs** in a single click, backed by a full custom **Conditional ResNet-GAN v2** training pipeline.
+Upload **any portrait photo** for instant automatic face detection, studio lighting enhancement, **6 crisp 512×512 stylized personas**, and an **animated morph GIF**—with zero manual sliders required. Or synthesize brand-new **256×256 → 512×512 photorealistic AI faces** and silky-smooth **SLERP morphing GIFs** in a single click, backed by a full custom **Conditional ResNet-GAN v2** training pipeline.
 
 ---
 
 ## Studio Screenshots & Visual Showcase
 
 ### Zero-Friction Photo → AI Persona Studio (Live UI)
-Upload any portrait (or click **Try Instant HD Sample Photo**) and PixelPersona automatically detects the face, frames it at `512×512`, renders 5 studio styles, and creates an animated morph GIF with 1-click ZIP/PNG/GIF downloads:
+Upload any portrait (or explore the instant live showcase) and PixelPersona automatically detects the face, frames it at `512×512`, renders 6 studio styles, and creates an animated morph GIF with 1-click ZIP/PNG/GIF downloads:
 
 ![PixelPersona AI Studio — Automatic Photo to Persona UI](assets/screenshots/studio_photo_to_persona.png)
 
-### Automatic 5-Style Persona Pack (Original → Studio HD → PixelPersona Art → Cyber Neon → Digital Illustration → Editorial Noir)
-![Automatic 5-Style Persona Showcase](assets/screenshots/auto_persona_styles.png)
+### Automatic 6-Style Persona Pack (Studio Magazine HD · Golden Hour Cinema · Cyberpunk Split-Light · Anime Cel Portrait · PixelPersona Retro · Editorial Noir)
+![Automatic 6-Style Persona Showcase](assets/screenshots/auto_persona_styles.png)
 
 ### Studio HD 256×256 Photorealistic AI Face Gallery
 ![Studio HD 256x256 Generated Faces](assets/screenshots/studio_hd_gallery.png)
@@ -31,7 +31,7 @@ Upload any portrait (or click **Try Instant HD Sample Photo**) and PixelPersona 
 
 | Engine / Feature | Resolution | Highlights |
 |---|---|---|
-| **Auto Photo → Persona Studio** *(Default)* | `512×512` | EXIF-safe OpenCV face detection, studio CLAHE lighting & bokeh, 5 automatic styles (`Studio HD`, `PixelPersona Art`, `Cyber Neon`, `Digital Illustration`, `Editorial Noir`), animated morph GIF, 1-click ZIP export (`< 1s` on CPU) |
+| **Auto Photo → Persona Studio** *(Default)* | `512×512` | EXIF-safe OpenCV face detection, 85mm studio bokeh, 6 automatic styles (`Studio Magazine HD`, `Golden Hour Cinema`, `Cyberpunk Split-Light`, `Anime Cel Portrait`, `PixelPersona Retro`, `Editorial Noir`), animated morph GIF, 1-click ZIP export |
 | **Studio HD PGAN Engine** *(Default AI Generator)* | `256×256 → 512×512` | Photorealistic CelebA-HQ Progressive GAN (`512D` latent, PixelNorm, Equalized LR, EMA weights) — razor-sharp, artifact-free faces out of the box |
 | **PixelPersona v2 Conditional ResGAN** *(Trainable)* | `64×64` / `128×128` | Artifact-free Bilinear+Conv ResBlocks, FiLM Conditional BatchNorm (`12` CelebA attributes), SAGAN Self-Attention (`32×32`), Spectral Norm, Hinge Loss, DiffAugment, EMA, Inception-V3 FID |
 | **Legacy DCGAN v1** *(Backward-Compatible)* | `64×64` | Original 10-epoch Keras generator losslessly converted to PyTorch (`models/legacy_dcgan64.pt`, **7 ms/face** on CPU) with YCrCb chroma-artifact restoration |

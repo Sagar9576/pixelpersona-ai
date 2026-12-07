@@ -64,10 +64,11 @@ def test_auto_photo_to_persona_pipeline() -> None:
     pack = generate_auto_personas(raw_img, target_size=256)
     assert pack.aligned_original.size == (256, 256)
     assert set(pack.styles.keys()) == {
-        "Studio HD Portrait",
-        "PixelPersona Art",
-        "Cyber Neon",
-        "Digital Illustration",
+        "Studio Magazine HD",
+        "Golden Hour Cinema",
+        "Cyberpunk Split-Light",
+        "Anime Cel Portrait",
+        "PixelPersona Retro",
         "Editorial Noir",
     }
     for styled in pack.styles.values():
@@ -77,7 +78,7 @@ def test_auto_photo_to_persona_pipeline() -> None:
     assert zip_dict[:2] == b"PK"
 
     morph_frames = build_smooth_blend_morph(
-        pack.styles["Studio HD Portrait"], pack.styles["PixelPersona Art"], steps=6, size=128
+        pack.styles["Studio Magazine HD"], pack.styles["Golden Hour Cinema"], steps=6, size=128
     )
     assert len(morph_frames) == 6
     assert morph_frames[0].size == (128, 128)
