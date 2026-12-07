@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.ipynb_checkpoints/
+training_checkpoints/
+kaggle.json
+*.zip
+.DS_Store
