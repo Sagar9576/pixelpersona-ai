@@ -14,6 +14,11 @@ from pixelpersona.inference.engine import (
     images_to_grid,
     images_to_zip_bytes,
 )
+from pixelpersona.inference.face_mixer import (
+    create_ai_hybrid_persona,
+    geometric_morph_sequence,
+    mix_two_faces,
+)
 from pixelpersona.inference.persona_studio import (
     auto_align_face,
     build_smooth_blend_morph,
@@ -94,3 +99,27 @@ def test_pgan_hq_architecture_forward() -> None:
         out = gen(torch.randn(2, 64))
     assert out.shape == (2, 3, 32, 32)
     assert out.min().item() >= -1.0 and out.max().item() <= 1.0
+
+
+def test_face_mixer_and_geometric_morph() -> None:
+    # Use two real portraits from the checked-in HD gallery strip to verify 478-landmark alignment
+    gallery = Image.open("assets/screenshots/studio_hd_gallery.png").convert("RGB")
+    face_a = gallery.crop((8, 8, 264, 264))
+    face_b = gallery.crop((272, 8, 528, 264))
+
+    mix_res = mix_two_faces(face_a, face_b, alpha=0.5, target_size=256, already_aligned=True)
+    assert mix_res.image.size == (256, 256)
+    assert mix_res.landmarks_matched is True
+
+    hybrid_res = create_ai_hybrid_persona(
+        face_a, face_b, mix_strength=0.45, target_size=256, user_already_aligned=True
+    )
+    assert hybrid_res.image.size == (256, 256)
+    assert hybrid_res.landmarks_matched is True
+
+    frames, matched = geometric_morph_sequence(
+        face_a, face_b, steps=4, size=192, already_aligned=True
+    )
+    assert len(frames) == 4
+    assert matched is True
+    assert frames[0].size == (192, 192)

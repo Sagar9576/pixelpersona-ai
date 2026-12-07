@@ -1,6 +1,13 @@
 """Inference, latent-space math, and automatic Photo-to-Persona utilities."""
 
 from pixelpersona.inference.engine import FaceSynthesizer, SynthesisResult, discover_checkpoints
+from pixelpersona.inference.face_mixer import (
+    FaceMixResult,
+    create_ai_hybrid_persona,
+    detect_face_landmarks,
+    geometric_morph_sequence,
+    mix_two_faces,
+)
 from pixelpersona.inference.latent import (
     latent_arithmetic,
     lerp,

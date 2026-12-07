@@ -2,11 +2,16 @@
 
 **PixelPersona AI** is a zero-friction generative face studio and modular PyTorch GAN framework built on **CelebA / CelebA-HQ**.
 
-Upload **any portrait photo** for instant automatic face detection, studio lighting enhancement, **6 crisp 512×512 stylized personas**, and an **animated morph GIF**—with zero manual sliders required. Or synthesize brand-new **256×256 → 512×512 photorealistic AI faces** and silky-smooth **SLERP morphing GIFs** in a single click, backed by a full custom **Conditional ResNet-GAN v2** training pipeline.
+Upload **1 portrait photo** to automatically fuse your face with AI into **4 brand-new realistic hybrid faces** (using 478-point facial landmark warping + LAB lighting harmonization), **6 crisp 512×512 stylized personas**, and a **true geometric morph GIF**—with zero manual sliders required. Or upload **2 photos** to mix them into a brand-new person, or synthesize fresh **256×256 → 512×512 photorealistic AI faces** in one click, backed by a full custom **Conditional ResNet-GAN v2** training pipeline.
 
 ---
 
 ## Studio Screenshots & Visual Showcase
+
+### 1-Photo → 4 Brand-New Realistic AI Hybrid Faces (478-Point Landmark Delaunay Warping)
+Upload 1 photo (left) and PixelPersona automatically aligns eyes, nose, lips, and jawline with 4 distinct AI faces to create 4 crisp, ghost-free brand-new hybrid faces:
+
+![Automatic 1-Photo AI Hybrid Face Mixer](assets/screenshots/ai_hybrid_mixer.png)
 
 ### Zero-Friction Photo → AI Persona Studio (Live UI)
 Upload any portrait (or explore the instant live showcase) and PixelPersona automatically detects the face, frames it at `512×512`, renders 6 studio styles, and creates an animated morph GIF with 1-click ZIP/PNG/GIF downloads:
@@ -157,10 +162,10 @@ python scripts/evaluate.py --checkpoint models/legacy_dcgan64.pt
 | **Language & Runtime** | **Python 3.10+** (`pyproject.toml`, `dataclasses`, type hints) | Core modular package (`src/pixelpersona`), CLI scripts, and Streamlit app |
 | **Deep Learning & Generative AI** | **PyTorch 2.x**, **TorchVision** | Studio HD CelebA-HQ `256×256` Progressive GAN (`PixelNorm`, Equalized LR, EMA), custom `ConditionalResGenerator` + `ProjectionDiscriminator` (`FiLM` Conditional BatchNorm, SAGAN Self-Attention, Spectral Normalization, Hinge Loss, DiffAugment, FP16 AMP), and Inception-V3 FID evaluation |
 | **Legacy Model Interoperability** | **h5py**, **ZIP/HDF5 weight parser** | Lossless conversion of the original Keras 3 `.keras` DCGAN (`generator_model_final.keras`) into native PyTorch `.pt` without requiring TensorFlow at runtime |
-| **Computer Vision & Image Processing** | **OpenCV (`opencv-python-headless`)**, **Pillow (PIL)**, **NumPy**, **SciPy** | EXIF-safe Haar Cascade face detection & framing, LAB CLAHE studio lighting, bilateral/edge-preserving portrait stylization, YCrCb chroma-artifact restoration, Lanczos upscaling, animated GIF encoding, and matrix square-root Fréchet Distance (`scipy.linalg.sqrtm`) |
+| **Computer Vision & Face Mixing** | **MediaPipe (`FaceLandmarker` 478-pt)**, **OpenCV (`opencv-python-headless`)**, **SciPy (`Delaunay`)**, **Pillow (PIL)**, **NumPy** | 478-point facial landmark detection, Delaunay triangle affine warping, LAB skin/lighting harmonization, ghost-free face fusion, geometric morph GIFs, EXIF-safe Haar face framing, 6 studio styles, and Fréchet Distance (`scipy.linalg.sqrtm`) |
 | **Interactive Web Studio (Frontend)** | **Streamlit**, **Custom Dark Glassmorphic CSS**, **Matplotlib** | Zero-friction multi-tab Studio UI (Auto Photo → 6 Personas, 1-Click HD Generator, SLERP Morph GIF, Latent Arithmetic, live loss & FID curve viewer) |
 | **Configuration, Experiment Tracking & Training** | **PyYAML**, **tqdm**, **JSON**, **Google Colab / Kaggle GPU** | YAML experiment configs (`64×64` & `128×128`), training progress bars, `training_history.json` telemetry, and 1-click Colab T4 GPU notebook with Colab Secrets |
-| **Testing & Quality** | **pytest** | 13 automated unit & integration tests covering model forward/backward passes, EMA, SLERP math, training smoke tests, checkpoint export/resume, and auto photo-to-persona pipelines |
+| **Testing & Quality** | **pytest** | 14 automated unit & integration tests covering model architectures, EMA, SLERP math, training smoke tests, 478-point face mixing, geometric morphing, and auto photo-to-persona pipelines |
 
 ---
 
