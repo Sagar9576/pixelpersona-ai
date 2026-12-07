@@ -1,6 +1,6 @@
-# 🎭 LatentFace Studio — CelebA DCGAN Face Synthesis & Morphing
+# 🎭 PixelPersona AI — CelebA DCGAN Face Synthesis & Morphing
 
-**LatentFace Studio** is a Deep Convolutional Generative Adversarial Network (DCGAN) project trained on the **CelebA** face dataset (`64×64×3`), paired with an interactive **Streamlit** application for real-time latent-space exploration, smooth face morphing interpolation, and batch face synthesis.
+**PixelPersona AI** is a Deep Convolutional Generative Adversarial Network (DCGAN) project trained on the **CelebA** face dataset (`64×64×3`), paired with an interactive **Streamlit** application for real-time latent-space exploration, smooth face morphing interpolation, and batch face synthesis.
 
 ---
 
@@ -29,7 +29,7 @@
 ## 📁 Project Structure
 
 ```text
-LatentFace-Studio/
+pixelpersona-ai/
 ├── app.py                        # Interactive Streamlit UI (Sliders, Morphing, Gallery, Download)
 ├── generator_model_final.keras   # Trained CelebA DCGAN generator weights
 ├── CelebA_GANs_DL.ipynb          # Colab training & checkpointing notebook
@@ -43,8 +43,8 @@ LatentFace-Studio/
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/Sagar9576/LatentFace-Studio.git
-   cd LatentFace-Studio
+   git clone https://github.com/Sagar9576/pixelpersona-ai.git
+   cd pixelpersona-ai
    ```
 
 2. **Install dependencies**

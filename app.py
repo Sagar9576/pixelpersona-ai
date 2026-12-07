@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from PIL import Image
 import io
 
-st.set_page_config(page_title="LatentFace Studio", page_icon="🎭")
+st.set_page_config(page_title="PixelPersona AI", page_icon="🎭")
 
 # ----------------------------------
 # Load Generator
@@ -23,7 +23,7 @@ def load_model():
     )
 
 generator = load_model()
-st.title("LatentFace Studio")
+st.title("PixelPersona AI")
 st.write(
     "Generate and morph synthetic 64×64 human faces using a CelebA-trained DCGAN"
 )
