@@ -1,0 +1,50 @@
+name: pixelpersona_v2_64
+
+model:
+  arch: conditional_resgan_v2
+  image_size: 64
+  latent_dim: 128
+  base_channels: 64
+  max_channels: 512
+  attributes:
+    - Smiling
+    - Eyeglasses
+    - Male
+    - Young
+    - Blond_Hair
+    - Black_Hair
+    - Brown_Hair
+    - Mustache
+    - Wearing_Hat
+    - Heavy_Makeup
+    - Wavy_Hair
+    - Pale_Skin
+  use_attention: true
+  attention_resolution: 32
+  use_spectral_norm: true
+
+training:
+  epochs: 50
+  batch_size: 128
+  num_workers: 2
+  lr_g: 0.0001
+  lr_d: 0.0002
+  beta1: 0.0
+  beta2: 0.999
+  loss_type: hinge
+  n_critic: 1
+  attr_loss_weight: 1.5
+  r1_gamma: 0.0
+  r1_interval: 16
+  use_diff_augment: true
+  use_ema: true
+  ema_decay: 0.999
+  use_amp: true
+  grad_clip_norm: 5.0
+  celeba_crop_size: 148
+  seed: 42
+  sample_interval: 1
+  checkpoint_interval: 5
+  eval_fid_interval: 5
+  fid_num_samples: 1024
+  output_dir: outputs/pixelpersona_v2_64
